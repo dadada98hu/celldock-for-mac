@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS Tests & Build
+    runs-on: macos-15
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain versions
+        run: |
+          sw_vers
+          swift --version
+          clang --version
+          python3 --version
+
+      - name: Run self-tests and localization checks
+        run: ./scripts/run_tests.sh
+
+      - name: Build SwiftPM targets
+        run: |
+          mkdir -p .build/caches/clang .build/caches/swiftpm
+          CLANG_MODULE_CACHE_PATH="$PWD/.build/caches/clang" \
+          SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/caches/swiftpm" \
+          swift build --disable-sandbox -Xswiftc -disable-sandbox
+
+  vowifi-go:
+    name: VoWiFi Go Runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: ThirdParty/vowifi-go/go.mod
+          cache: false
+
+      - name: Vet and test vendored vowifi-go
+        working-directory: ThirdParty/vowifi-go
+        env:
+          GOWORK: off
+        run: |
+          go vet -mod=vendor ./...
+          go test -mod=vendor -count=1 ./...
+
+      - name: Verify macOS runtime cross-builds
+        working-directory: ThirdParty/vowifi-go
+        env:
+          GOWORK: off
+          CGO_ENABLED: "0"
+          GOOS: darwin
+        run: |
+          GOARCH=arm64 go build -mod=vendor -trimpath -o /dev/null ./cmd/celldock-vowifi-runtime
+          GOARCH=amd64 go build -mod=vendor -trimpath -o /dev/null ./cmd/celldock-vowifi-runtime
